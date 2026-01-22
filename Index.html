@@ -1,0 +1,366 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { Moon, Trash2 } from 'lucide-react';
+
+const LunarListKeeper = () => {
+  const [items, setItems] = useState([]);
+  const [currentText, setCurrentText] = useState('');
+  const [moonData, setMoonData] = useState(null);
+  const [longPressTimer, setLongPressTimer] = useState(null);
+  const [touchStart, setTouchStart] = useState(null);
+  const [touchEnd, setTouchEnd] = useState(null);
+  const inputRef = useRef(null);
+
+  // Load items from memory on mount
+  useEffect(() => {
+    const saved = localStorage.getItem('lunarListItems');
+    if (saved) {
+      setItems(JSON.parse(saved));
+    }
+  }, []);
+
+  // Save items whenever they change
+  useEffect(() => {
+    localStorage.setItem('lunarListItems', JSON.stringify(items));
+  }, [items]);
+
+  // Calculate moon data
+  useEffect(() => {
+    const calculateMoonData = () => {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = now.getMonth() + 1;
+      const day = now.getDate();
+      const hour = now.getHours() + now.getMinutes() / 60;
+
+      // Julian date calculation
+      let jd = 367 * year - Math.floor(7 * (year + Math.floor((month + 9) / 12)) / 4) + 
+               Math.floor(275 * month / 9) + day + 1721013.5 + hour / 24;
+      
+      // Days since J2000
+      const d = jd - 2451545.0;
+      
+      // Moon's mean longitude
+      const L = (218.316 + 13.176396 * d) % 360;
+      
+      // Mean anomaly
+      const M = (134.963 + 13.064993 * d) % 360;
+      
+      // Moon's ecliptic longitude
+      const lambda = (L + 6.289 * Math.sin(M * Math.PI / 180)) % 360;
+      
+      // Sun's mean longitude
+      const Ls = (280.466 + 0.9856474 * d) % 360;
+      
+      // Phase calculation
+      let phase = (lambda - Ls) % 360;
+      if (phase < 0) phase += 360;
+      
+      // Phase percentage (0 = new, 0.5 = full)
+      const phasePercent = phase / 360;
+      
+      // Phase name
+      let phaseName;
+      if (phasePercent < 0.0625) phaseName = "New Moon";
+      else if (phasePercent < 0.1875) phaseName = "Waxing Crescent";
+      else if (phasePercent < 0.3125) phaseName = "First Quarter";
+      else if (phasePercent < 0.4375) phaseName = "Waxing Gibbous";
+      else if (phasePercent < 0.5625) phaseName = "Full Moon";
+      else if (phasePercent < 0.6875) phaseName = "Waning Gibbous";
+      else if (phasePercent < 0.8125) phaseName = "Last Quarter";
+      else if (phasePercent < 0.9375) phaseName = "Waning Crescent";
+      else phaseName = "New Moon";
+      
+      // Current zodiac sign
+      const zodiacSigns = ['Aries', 'Taurus', 'Gemini', 'Cancer', 'Leo', 'Virgo', 
+                          'Libra', 'Scorpio', 'Sagittarius', 'Capricorn', 'Aquarius', 'Pisces'];
+      const signIndex = Math.floor(lambda / 30);
+      const currentSign = zodiacSigns[signIndex];
+      const degreesInSign = lambda % 30;
+      
+      // Distance from 2° Gemini (62° ecliptic longitude)
+      const gemini2 = 62;
+      let distanceFromGemini = lambda - gemini2;
+      if (distanceFromGemini < 0) distanceFromGemini += 360;
+      if (distanceFromGemini > 180) distanceFromGemini = 360 - distanceFromGemini;
+      
+      setMoonData({
+        phase: phasePercent,
+        phaseName,
+        sign: currentSign,
+        degreesInSign: degreesInSign.toFixed(1),
+        distanceFromGemini2: distanceFromGemini.toFixed(1),
+        illumination: phasePercent < 0.5 ? phasePercent * 2 : 2 - phasePercent * 2
+      });
+    };
+
+    calculateMoonData();
+    const interval = setInterval(calculateMoonData, 60000); // Update every minute
+    return () => clearInterval(interval);
+  }, []);
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (currentText.trim()) {
+        const newItem = {
+          id: Date.now(),
+          text: currentText,
+          indent: 0,
+          completed: false
+        };
+        setItems([...items, newItem]);
+        setCurrentText('');
+      }
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      // Count leading spaces/tabs to determine indent level
+      const lines = currentText.split('\n');
+      const lastLine = lines[lines.length - 1];
+      const currentIndent = lastLine.match(/^\t*/)[0].length;
+      if (currentIndent < 2) {
+        setCurrentText(currentText + '\t');
+      }
+    }
+  };
+
+  const handleInputChange = (e) => {
+    const value = e.target.value;
+    const lines = value.split('\n');
+    
+    if (lines.length > 1) {
+      // User pressed enter - create items for all complete lines
+      const completeLines = lines.slice(0, -1);
+      const newItems = completeLines
+        .filter(line => line.trim())
+        .map(line => {
+          const indent = line.match(/^\t*/)[0].length;
+          const text = line.replace(/^\t*/, '').trim();
+          return {
+            id: Date.now() + Math.random(),
+            text,
+            indent: Math.min(indent, 2),
+            completed: false
+          };
+        });
+      
+      if (newItems.length > 0) {
+        setItems([...items, ...newItems]);
+        setCurrentText(lines[lines.length - 1]); // Keep the last incomplete line
+      }
+    } else {
+      setCurrentText(value);
+    }
+  };
+
+  const toggleComplete = (id) => {
+    setItems(items.map(item => 
+      item.id === id ? { ...item, completed: !item.completed } : item
+    ));
+  };
+
+  const handleLongPressStart = (id) => {
+    const timer = setTimeout(() => {
+      setItems(items.filter(item => item.id !== id));
+    }, 800); // 800ms hold to delete
+    setLongPressTimer(timer);
+  };
+
+  const handleLongPressEnd = () => {
+    if (longPressTimer) {
+      clearTimeout(longPressTimer);
+      setLongPressTimer(null);
+    }
+  };
+
+  const handleTouchStart = (e) => {
+    setTouchEnd(null);
+    setTouchStart(e.targetTouches[0].clientX);
+  };
+
+  const handleTouchMove = (e) => {
+    setTouchEnd(e.targetTouches[0].clientX);
+  };
+
+  const handleTouchEnd = (id) => {
+    if (!touchStart || !touchEnd) return;
+    
+    const distance = touchStart - touchEnd;
+    const isLeftSwipe = distance > 50;
+    const isRightSwipe = distance < -50;
+    
+    if (isRightSwipe) {
+      // Swipe right = indent (increase indent level)
+      setItems(items.map(item => 
+        item.id === id && item.indent < 2 
+          ? { ...item, indent: item.indent + 1 } 
+          : item
+      ));
+    } else if (isLeftSwipe) {
+      // Swipe left = outdent (decrease indent level)
+      setItems(items.map(item => 
+        item.id === id && item.indent > 0 
+          ? { ...item, indent: item.indent - 1 } 
+          : item
+      ));
+    }
+  };
+
+  const activeItems = items.filter(i => !i.completed);
+  const completedItems = items.filter(i => i.completed);
+
+  // Moon graphic component
+  const MoonGraphic = ({ phase, illumination }) => {
+    const size = 80;
+    const center = size / 2;
+    const radius = size / 2 - 2;
+    
+    return (
+      <svg width={size} height={size} className="mx-auto">
+        {/* Outer circle */}
+        <circle cx={center} cy={center} r={radius} fill="#1a1a2e" stroke="#4a4a6a" strokeWidth="2"/>
+        
+        {/* Illuminated portion */}
+        {phase < 0.5 ? (
+          // Waxing (right side lit)
+          <>
+            <circle cx={center} cy={center} r={radius} fill="#e0e0e0" clipPath="url(#rightHalf)"/>
+            <ellipse cx={center} cy={center} rx={radius * (1 - illumination * 2)} ry={radius} 
+                     fill="#1a1a2e" clipPath="url(#rightHalf)"/>
+          </>
+        ) : (
+          // Waning (left side lit)
+          <>
+            <circle cx={center} cy={center} r={radius} fill="#e0e0e0" clipPath="url(#leftHalf)"/>
+            <ellipse cx={center} cy={center} rx={radius * ((illumination - 0.5) * 2)} ry={radius} 
+                     fill="#1a1a2e" clipPath="url(#leftHalf)"/>
+          </>
+        )}
+        
+        <defs>
+          <clipPath id="rightHalf">
+            <rect x={center} y="0" width={center} height={size}/>
+          </clipPath>
+          <clipPath id="leftHalf">
+            <rect x="0" y="0" width={center} height={size}/>
+          </clipPath>
+        </defs>
+      </svg>
+    );
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-indigo-950 via-purple-900 to-indigo-950 text-white">
+      {/* Moon Info Section */}
+      <div className="bg-black bg-opacity-40 backdrop-blur-sm p-6 border-b border-purple-500">
+        {moonData && (
+          <div className="max-w-2xl mx-auto">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex-1">
+                <h2 className="text-2xl font-bold text-purple-200 mb-2">{moonData.phaseName}</h2>
+                <div className="space-y-1 text-sm">
+                  <p className="text-purple-300">
+                    Moon in <span className="font-semibold text-purple-100">{moonData.sign}</span> at {moonData.degreesInSign}°
+                  </p>
+                  <p className="text-purple-300">
+                    Distance from 2° Gemini: <span className="font-semibold text-purple-100">{moonData.distanceFromGemini2}°</span>
+                  </p>
+                </div>
+              </div>
+              <div className="ml-4">
+                <MoonGraphic phase={moonData.phase} illumination={moonData.illumination} />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* List Section */}
+      <div className="max-w-2xl mx-auto p-6">
+        {/* Active Items */}
+        <div className="space-y-2 mb-6">
+          {activeItems.map(item => (
+            <div
+              key={item.id}
+              className={`flex items-start gap-3 p-3 bg-white bg-opacity-10 rounded-lg hover:bg-opacity-20 transition-all cursor-pointer ${
+                item.indent === 1 ? 'ml-8' : item.indent === 2 ? 'ml-16' : ''
+              }`}
+              onMouseDown={() => handleLongPressStart(item.id)}
+              onMouseUp={handleLongPressEnd}
+              onMouseLeave={handleLongPressEnd}
+              onTouchStart={(e) => {
+                handleLongPressStart(item.id);
+                handleTouchStart(e);
+              }}
+              onTouchMove={handleTouchMove}
+              onTouchEnd={() => {
+                handleLongPressEnd();
+                handleTouchEnd(item.id);
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={item.completed}
+                onChange={() => toggleComplete(item.id)}
+                className="mt-1 w-5 h-5 rounded border-2 border-purple-400 bg-transparent checked:bg-purple-500 cursor-pointer"
+              />
+              <span className="flex-1 text-white">{item.text}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Input */}
+        <div className="mb-8">
+          <textarea
+            ref={inputRef}
+            value={currentText}
+            onChange={handleInputChange}
+            onKeyDown={handleKeyDown}
+            placeholder="Type and press Enter to add item. Tab to indent..."
+            className="w-full p-4 bg-white bg-opacity-10 border-2 border-purple-400 rounded-lg text-white placeholder-purple-300 focus:outline-none focus:border-purple-300 resize-none"
+            rows="2"
+          />
+          <p className="text-xs text-purple-300 mt-2">Press Enter for new item • Tab to indent • Swipe right/left to indent/outdent • Hold to delete</p>
+        </div>
+
+        {/* Completed Items */}
+        {completedItems.length > 0 && (
+          <div className="border-t border-purple-500 pt-6">
+            <h3 className="text-lg font-semibold text-purple-300 mb-3">Completed</h3>
+            <div className="space-y-2">
+              {completedItems.map(item => (
+                <div
+                  key={item.id}
+                  className={`flex items-start gap-3 p-3 bg-white bg-opacity-5 rounded-lg opacity-50 hover:opacity-70 transition-all cursor-pointer ${
+                    item.indent === 1 ? 'ml-8' : item.indent === 2 ? 'ml-16' : ''
+                  }`}
+                  onMouseDown={() => handleLongPressStart(item.id)}
+                  onMouseUp={handleLongPressEnd}
+                  onMouseLeave={handleLongPressEnd}
+                  onTouchStart={(e) => {
+                    handleLongPressStart(item.id);
+                    handleTouchStart(e);
+                  }}
+                  onTouchMove={handleTouchMove}
+                  onTouchEnd={() => {
+                    handleLongPressEnd();
+                    handleTouchEnd(item.id);
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={item.completed}
+                    onChange={() => toggleComplete(item.id)}
+                    className="mt-1 w-5 h-5 rounded border-2 border-purple-400 bg-purple-500 cursor-pointer"
+                  />
+                  <span className="flex-1 text-gray-400 line-through">{item.text}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default LunarListKeeper;
